@@ -1,6 +1,6 @@
 // End to end checks, see docs/TESTPLAN.md. Every test ID here is a row there.
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 
 const BASE = process.env.E2E_BASE ?? "http://localhost:5173";
 const LEGAL = process.env.E2E_LEGAL ?? "http://localhost:4173";
@@ -112,7 +112,8 @@ async function makeFolder(page, name = "shop", files = FILES) {
         let d = await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
         const parts = p.split("/");
         for (const x of parts.slice(0, -1)) d = await d.getDirectoryHandle(x);
-        const w = await (await d.getFileHandle(parts.at(-1))).createWritable();
+        const h = await d.getFileHandle(parts.at(-1));
+        const w = await (h.createWritable ? h.createWritable() : h.testCreateWritable());
         await w.write(c);
         await w.close();
       }, [name, path, content]);
@@ -138,6 +139,22 @@ const repoInput = (page) => page.locator("input:not([type=file])").first();
 const indexed = (page) => page.waitForSelector('[aria-label^="Semantic index"]', { timeout: 60000 });
 
 // ---------------------------------------------------------------------------
+/**
+ * Local folders that can be saved open in the editor; suites about the reader
+ * (line links, symbols, explanations) use a folder that can only be read, as
+ * in Safari and Firefox.
+ */
+async function readOnlyFolders(page) {
+  await page.addInitScript(() => {
+    // The test itself still writes (f.write) through the kept copy.
+    if (typeof FileSystemFileHandle !== "undefined") {
+      FileSystemFileHandle.prototype.testCreateWritable = FileSystemFileHandle.prototype.createWritable;
+      delete FileSystemFileHandle.prototype.createWritable;
+    }
+  });
+  await page.reload();
+}
+
 await suite("start", {}, async (page, t) => {
   await page.goto(`${BASE}/`);
   await t("L1", "headline and subline", async () => {
@@ -233,6 +250,7 @@ await suite("phone-start", { viewport: { width: 390, height: 800 }, touch: true 
 // ---------------------------------------------------------------------------
 await suite("local", {}, async (page, t) => {
   const f = await makeFolder(page);
+  await readOnlyFolders(page);
   await f.open("src/main.ts");
   await codeReady(page, 1);
   await t("F1", "opening a folder shows the tree", async () => {
@@ -284,16 +302,26 @@ await suite("local", {}, async (page, t) => {
     await page.getByRole("button", { name: "Rendered preview" }).click();
     await page.getByRole("heading", { name: "Shop" }).waitFor();
   });
-  await t("F7", "tree filter", async () => {
+  await t("F7", "tree filter: top-level names only, (x) clears it", async () => {
     await f.open("src/main.ts");
     await codeReady(page, 1);
-    const filter = page.getByRole("textbox", { name: "Filter files by name" });
+    const filter = page.getByRole("textbox", { name: "Filter files and folders by name" });
+    const rows = () => page.locator("[role=treeitem]").allInnerTexts();
+    await filter.fill("doc");
+    await page.waitForTimeout(300);
+    assert.deepEqual((await rows()).map((r) => r.split("\n")[0]), ["docs"]);
+    assert.ok(await page.locator("[role=treeitem] mark", { hasText: "doc" }).count(), "match not marked");
+    // Expand and collapse all work on the filtered tree.
+    await page.getByRole("button", { name: "Expand all folders" }).click();
+    await page.waitForFunction(() => document.querySelectorAll("[role=treeitem]").length > 1);
+    await page.getByRole("button", { name: "Collapse all folders" }).click();
+    await page.waitForFunction(() => document.querySelectorAll("[role=treeitem]").length === 1);
+    // No deep search: math.py inside src/util is not found.
     await filter.fill("math");
-    await page.waitForTimeout(500);
-    const side = await text(page, "aside[aria-label='Repository']");
-    assert.ok(side.includes("math.py"), `filter result ${side}`);
-    assert.ok(!side.includes("README"), "README still listed");
-    await filter.fill("");
+    await page.waitForTimeout(300);
+    assert.equal((await rows()).length, 0);
+    await page.getByRole("button", { name: "Clear filter" }).click();
+    assert.equal(await filter.inputValue(), "");
     await page.waitForSelector("[role=treeitem]");
   });
   await t("F8", "collapse and expand all", async () => {
@@ -329,6 +357,7 @@ await suite("local", {}, async (page, t) => {
 
 await suite("read", {}, async (page, t) => {
   const f = await makeFolder(page);
+  await readOnlyFolders(page);
   await f.open("src/main.ts");
   await codeReady(page, 6);
   await page.waitForFunction(() => /indexed/.test(document.querySelector('[aria-label^="Semantic index"]')?.getAttribute("aria-label") ?? ""), null, { timeout: 30000 });
@@ -337,7 +366,7 @@ await suite("read", {}, async (page, t) => {
     const menu = page.getByRole("menu");
     await menu.waitFor();
     const txt = await menu.innerText();
-    for (const w of [/Go to definition/, /Find usages/, /Show callers/, /Explain line 5/, /Copy name/, /Rename/]) assert.match(txt, w);
+    for (const w of [/Go to definition/, /Find usages/, /Show callers/, /Explain line 5/, /Copy name/]) assert.match(txt, w);
     await page.keyboard.press("Escape");
   });
   await t("R2", "go to definition and back", async () => {
@@ -457,22 +486,20 @@ await suite("read", {}, async (page, t) => {
 await suite("edit", {}, async (page, t) => {
   const f = await makeFolder(page);
   await f.open("src/main.ts");
-  await codeReady(page, 6);
+  await page.waitForSelector(".cm-content", { timeout: 15000 });
   await page.waitForFunction(() => /indexed/.test(document.querySelector('[aria-label^="Semantic index"]')?.getAttribute("aria-label") ?? ""), null, { timeout: 30000 });
-  await t("E1", "pencil is enabled with the shortcut in its tooltip", async () => {
-    const pen = page.getByRole("button", { name: /Edit this file/ });
-    assert.match(await pen.getAttribute("aria-label"), /Edit this file \((⌘|Ctrl\+)E\)/);
-    assert.equal(await pen.isDisabled(), false);
-    await page.mouse.move(700, 500);
-    await pen.hover();
-    await page.locator("[role=tooltip]", { hasText: /Edit this file/ }).first().waitFor({ timeout: 5000 });
+  await t("E1", "a local file opens in the editor, like an IDE: no Edit or Done button", async () => {
+    assert.equal(await page.getByRole("button", { name: /Edit this file/ }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: /^Done$/ }).count(), 0);
+    assert.ok(!(await page.evaluate(() => location.search)).includes("edit"));
   });
-  await t("E2", "Cmd+E opens the editor at once, no dialog", async () => {
-    await page.locator(".code-scroller").click({ position: { x: 600, y: 500 } });
+  await t("E2", "Cmd+E opens Recent Files (WebStorm keymap)", async () => {
     await page.keyboard.press("ControlOrMeta+e");
-    await page.waitForSelector(".cm-content", { timeout: 15000 });
-    assert.equal(await page.getByRole("dialog").count(), 0, "a dialog opened");
-    assert.equal(await page.locator("[role=alertdialog]").count(), 0);
+    const dialog = page.getByRole("dialog", { name: "Recent files" });
+    await dialog.waitFor({ timeout: 5000 });
+    assert.ok((await dialog.innerText()).includes("main.ts"));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached", timeout: 5000 });
   });
   await t("E3", "member completion after `cart.`", async () => {
     await page.locator(".cm-line").nth(4).click();
@@ -500,6 +527,8 @@ await suite("edit", {}, async (page, t) => {
     await page.keyboard.press("Shift+ArrowLeft");
     await page.keyboard.press("Shift+ArrowLeft");
     await page.keyboard.press("Shift+ArrowLeft");
+    // CodeMirror draws the selection layer in its next measure cycle.
+    await page.waitForSelector(".cm-selectionBackground", { timeout: 2000 }).catch(() => undefined);
     const sel = await page.evaluate(() => {
       const el = document.querySelector(".cm-selectionBackground");
       if (!el) return null;
@@ -511,19 +540,69 @@ await suite("edit", {}, async (page, t) => {
     assert.ok(sel && sel.w > 4 && sel.alpha > 0.15, `selection not visible: ${JSON.stringify(sel)}`);
     await page.keyboard.press("ArrowRight");
   });
-  await t("E6", "Cmd+E returns to reading with the edit visible", async () => {
-    await page.keyboard.press("ControlOrMeta+e");
-    await page.waitForFunction(() => !document.querySelector(".cm-content"), null, { timeout: 8000 });
-    await codeReady(page, 6);
-    const lines = await page.locator(".cl").allInnerTexts();
-    assert.ok(lines.some((l) => l.includes("cart.total();")), `edit not shown: ${lines}`);
-    assert.equal(await page.getByRole("dialog").count(), 0);
-  });
-  await t("E8", "rename across files from the menu", async () => {
+  await t("E6", "the saved edit is there when the file is opened again", async () => {
+    await f.open("src/cart.ts");
+    await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("class Cart"), null, { timeout: 8000 });
     await f.open("src/main.ts");
-    await page.waitForFunction(() => [...document.querySelectorAll('.cl[data-line="5"] .cc span')].some((e) => e.textContent === "addItem"), null, { timeout: 15000 });
-    await clickWord(page, 5, "addItem");
-    await page.getByRole("menuitem", { name: /Rename/ }).click();
+    await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("cart.total();"), null, { timeout: 8000 });
+  });
+  await t("E12", "editor: selection toolbar and right-click symbol menu, as in the reader", async () => {
+    await f.open("src/main.ts");
+    await page.waitForSelector(".cm-content");
+    await page.waitForFunction(() => /indexed/.test(document.querySelector('[aria-label^="Semantic index"]')?.getAttribute("aria-label") ?? ""), null, { timeout: 30000 });
+    // Select with the mouse: the toolbar shows Explain selection, Copy and Copy link.
+    const line = page.locator(".cm-line").nth(4);
+    const box = await line.boundingBox();
+    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 120, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const bar = page.getByRole("toolbar", { name: "Selection actions" });
+    await bar.waitFor({ timeout: 5000 });
+    assert.match(await bar.innerText(), /Explain selection/);
+    // Right-click a name: definition, usages and the editor's keys.
+    const pos = await page.evaluate(() => {
+      const v = document.querySelector(".cm-editor").cmEditorView;
+      const l = v.state.doc.line(5);
+      const c = v.coordsAtPos(l.from + l.text.indexOf("addItem") + 2);
+      return { x: c.left + 1, y: (c.top + c.bottom) / 2 };
+    });
+    await page.mouse.click(pos.x, pos.y, { button: "right" });
+    const menu = page.getByRole("menu");
+    await menu.waitFor({ timeout: 5000 });
+    const txt = await menu.innerText();
+    for (const w of [/Go to definition/, /Find usages/, /Explain line 5/, /⇧F6/]) assert.match(txt, w);
+    await page.keyboard.press("Escape");
+  });
+  await t("E13", "New File foo/bla.txt from the tree menu: folder and file created, file opens in the editor", async () => {
+    await page.getByRole("treeitem", { name: /^docs/ }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: /New File/ }).click();
+    const input = page.getByLabel("Name of the new file");
+    await input.waitFor({ timeout: 5000 });
+    await page.waitForTimeout(300);
+    assert.ok(await input.evaluate((el) => el === document.activeElement), "name field lost the focus");
+    await page.keyboard.type("foo/bla.txt");
+    await page.keyboard.press("Enter");
+    await page.waitForURL(/\/docs\/foo\/bla\.txt/, { timeout: 8000 });
+    await page.waitForSelector(".cm-content", { timeout: 8000 });
+    assert.equal(await f.read("docs/foo/bla.txt"), "");
+    await page.getByRole("treeitem", { name: /^docs/ }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: /New Folder/ }).click();
+    await page.getByLabel("Name of the new folder").fill("a/b");
+    await page.keyboard.press("Enter");
+    await page.getByRole("treeitem", { name: /^b\b/ }).waitFor({ timeout: 8000 });
+    // Back to main.ts for the next checks.
+    await f.open("src/main.ts");
+    await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("addItem"), null, { timeout: 8000 });
+  });
+  await t("E8", "Shift+F6 in the editor renames across files", async () => {
+    await page.evaluate(() => {
+      const v = document.querySelector(".cm-editor").cmEditorView;
+      const line = v.state.doc.line(5);
+      v.dispatch({ selection: { anchor: line.from + line.text.indexOf("addItem") + 2 } });
+      v.focus();
+    });
+    await page.keyboard.press("Shift+F6");
     const input = page.getByLabel("New name");
     await input.fill("add");
     await page.getByRole("button", { name: /Rename \d+ place/ }).click();
@@ -534,10 +613,7 @@ await suite("edit", {}, async (page, t) => {
   });
   await t("E9", "a change on disk is reported as a conflict, not overwritten", async () => {
     await f.open("docs/notes.txt");
-    await codeReady(page, 1);
-    await page.locator(".code-scroller").click({ position: { x: 600, y: 500 } });
-    await page.keyboard.press("ControlOrMeta+e");
-    await page.waitForSelector(".cm-content");
+    await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("notes") ?? false, null, { timeout: 8000 }).catch(() => undefined);
     await page.locator(".cm-content").click();
     await page.keyboard.type("mine ");
     await f.write("docs/notes.txt", "theirs\n");
@@ -545,7 +621,224 @@ await suite("edit", {}, async (page, t) => {
     await page.getByRole("alert").getByText(/changed on disk/).waitFor({ timeout: 5000 });
     assert.equal(await f.read("docs/notes.txt"), "theirs\n");
     await page.getByRole("button", { name: "Discard mine, load theirs" }).click();
-    await page.waitForFunction(() => !document.querySelector(".cm-content"), null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent === "theirs", null, { timeout: 8000 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+await suite("tree", {}, async (page, t, context) => {
+  page.setDefaultTimeout(8000);
+  const f = await makeFolder(page, "shop", { ...FILES, "lib/cart.ts": "// the other cart\n", "lib/deep/x.txt": "x\n" });
+  await f.open("src/main.ts");
+  await page.waitForSelector(".cm-content", { timeout: 15000 });
+  const row = (path) => page.locator(`[role=treeitem][data-path="${path}"]`);
+  const selected = () => page.locator("[role=treeitem][aria-selected=true]").evaluateAll((els) => els.map((e) => e.dataset.path));
+  const focused = () => page.evaluate(() => document.activeElement?.closest("[data-path]")?.dataset.path ?? document.activeElement?.className ?? null);
+  const exists = (path) => f.read(path).then(() => true, () => false);
+  const notice = (re) => page.locator("[role=status], [role=alert]").filter({ hasText: re }).first().waitFor({ timeout: 6000 });
+  const K = (k) => page.keyboard.press(k);
+  const COPY = "ControlOrMeta+c", CUT = "ControlOrMeta+x", PASTE = "ControlOrMeta+v", UNDO = "ControlOrMeta+z";
+  const same = (a, b, m) => assert.deepEqual([...a].sort(), [...b].sort(), m);
+  /** A folder is opened or closed with the keyboard, so a test does not depend on its state. */
+  const open = async (path) => {
+    if ((await row(path).getAttribute("aria-expanded")) !== "true") await row(path).click();
+    await page.waitForFunction((p) => document.querySelector(`[data-path="${p}"]`)?.getAttribute("aria-expanded") === "true", path);
+  };
+
+  await t("TR1", "click, then Shift+click marks every row between, with no text marked", async () => {
+    await row("src/cart.ts").click();
+    await page.waitForFunction(() => document.querySelector("[data-path='src/cart.ts']")?.getAttribute("aria-current") === "page");
+    const order = await page.locator("[role=treeitem]").evaluateAll((els) => els.map((e) => e.dataset.path));
+    await row("README.md").click({ modifiers: ["Shift"] });
+    same(await selected(), order.slice(order.indexOf("src/cart.ts"), order.indexOf("README.md") + 1));
+    assert.equal(await page.evaluate(() => getSelection().toString()), "", "text was marked");
+    const [on, off] = await page.evaluate(() => ["src/main.ts", "docs"].map((p) => getComputedStyle(document.querySelector(`[data-path="${p}"]`)).backgroundColor));
+    assert.notEqual(on, off, "marked rows look like the others");
+    await row("src/main.ts").click({ modifiers: ["ControlOrMeta"] });
+    assert.ok(!(await selected()).includes("src/main.ts"), "Cmd+click did not take the row out");
+  });
+  await t("TR2", "a click opens the file and keeps the keyboard in the tree; Enter goes to the editor, Esc too", async () => {
+    await row("src/cart.ts").click();
+    await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("class Cart"), null, { timeout: 8000 });
+    await page.waitForTimeout(400);
+    assert.equal(await focused(), "src/cart.ts");
+    await K("Enter");
+    await page.waitForFunction(() => !!document.activeElement?.closest(".cm-content"));
+    await row("src/main.ts").dblclick();
+    await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("addItem") && !!document.activeElement?.closest(".cm-content"), null, { timeout: 8000 });
+  });
+  await t("TR3", "arrow keys like WebStorm: up, down, right, left, Shift, Home, End, Cmd+A", async () => {
+    await row("src/cart.ts").click();
+    await page.waitForTimeout(300);
+    await K("ArrowDown");
+    assert.deepEqual([await focused(), await selected()], ["src/main.ts", ["src/main.ts"]]);
+    await K("ArrowUp");
+    await K("Shift+ArrowDown");
+    await K("Shift+ArrowDown");
+    assert.equal((await selected()).length, 3);
+    await K("Shift+ArrowUp");
+    assert.equal((await selected()).length, 2);
+    await K("ArrowLeft");
+    assert.equal(await focused(), "src");
+    await K("ArrowLeft");
+    assert.equal(await row("src").getAttribute("aria-expanded"), "false");
+    await K("ArrowRight");
+    assert.equal(await row("src").getAttribute("aria-expanded"), "true");
+    await K("ArrowRight");
+    assert.equal(await focused(), "src/util");
+    await K("End");
+    const all = await page.locator("[role=treeitem]").evaluateAll((els) => els.map((e) => e.dataset.path));
+    assert.equal(await focused(), all.at(-1));
+    await K("Home");
+    assert.equal(await focused(), all[0]);
+    await K("ControlOrMeta+a");
+    assert.equal((await selected()).length, all.length);
+    await page.keyboard.type("read");
+    assert.equal(await focused(), "README.md");
+  });
+  await t("TR4", "copy a file, paste into a closed folder: it opens, the copy is marked, the notice says so", async () => {
+    await row("README.md").click();
+    await page.waitForTimeout(500);
+    await K(COPY);
+    await notice(/Copied “README\.md”/);
+    await row("docs").focus();
+    await K(PASTE);
+    await notice(/Copied “README\.md” to “docs”/);
+    await row("docs/README.md").waitFor();
+    assert.deepEqual(await selected(), ["docs/README.md"]);
+    await page.waitForFunction(() => document.activeElement?.dataset.path === "docs/README.md");
+    assert.match(await f.read("docs/README.md"), /tiny \*\*shop/);
+  });
+  await t("TR5", "Cmd+Z in the tree takes the paste back", async () => {
+    await K(UNDO);
+    await notice(/^Undone/);
+    await row("docs/README.md").waitFor({ state: "detached" });
+    assert.ok(!(await exists("docs/README.md")));
+  });
+  await t("TR6", "paste in the same folder makes “copy”, “copy 2”; a folder pasted on itself lands next to it", async () => {
+    await row("README.md").focus();
+    await K(COPY);
+    await K(PASTE);
+    await row("README copy.md").waitFor();
+    await row("README.md").focus();
+    await K(PASTE);
+    await row("README copy 2.md").waitFor();
+    await row("lib").focus();
+    await K(COPY);
+    await K(PASTE);
+    await row("lib copy").waitFor();
+    assert.equal(await f.read("lib copy/deep/x.txt"), "x\n");
+  });
+  await t("TR7", "a name that exists asks: cancel, skip, keep both, replace", async () => {
+    await open("src");
+    await open("lib");
+    const ask = async (button) => {
+      await row("src/cart.ts").focus();
+      await K(COPY);
+      await row("lib").focus();
+      await K(PASTE);
+      const d = page.getByRole("dialog").filter({ hasText: "already exists" });
+      await d.waitFor();
+      await d.getByRole("button", { name: button }).click();
+      await d.waitFor({ state: "detached" });
+    };
+    await ask("Cancel");
+    await notice(/Nothing was copied/);
+    await ask("Skip");
+    await notice(/1 skipped/);
+    assert.equal(await f.read("lib/cart.ts"), "// the other cart\n");
+    await ask("Keep both");
+    await row("lib/cart copy.ts").waitFor();
+    assert.equal(await f.read("lib/cart.ts"), "// the other cart\n");
+    await ask("Replace");
+    await notice(/1 replaced/);
+    assert.match(await f.read("lib/cart.ts"), /class Cart/);
+  });
+  await t("TR8", "cut dims the rows, Esc cancels, paste moves several and the open file follows with its edits", async () => {
+    await row("docs/notes.txt").dblclick();
+    await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("plain notes"), null, { timeout: 8000 });
+    await page.waitForFunction(() => !!document.activeElement?.closest(".cm-content"));
+    await page.keyboard.type("unsaved ");
+    await row("docs/notes.txt").focus();
+    await row("docs/logo.png").click({ modifiers: ["ControlOrMeta"] });
+    await K(CUT);
+    assert.equal(await page.locator("[data-cut]").count(), 2);
+    await K("Escape");
+    assert.equal(await page.locator("[data-cut]").count(), 0);
+    await K(CUT);
+    await row("src/util").focus();
+    await K(PASTE);
+    await page.waitForURL(/src\/util\/notes\.txt/, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("unsaved "), null, { timeout: 8000 });
+    assert.ok(!(await exists("docs/notes.txt")) && !(await exists("docs/logo.png")) && (await exists("src/util/logo.png")));
+    assert.equal(await page.locator("[data-cut]").count(), 0);
+  });
+  await t("TR9", "the menu copies and pastes a marked group", async () => {
+    await open("src/util");
+    await row("src/util/math.py").focus();
+    await row("src/util/math.py").click();
+    await row("src/util/text.ts").click({ modifiers: ["Shift"] });
+    const n = (await selected()).length;
+    assert.ok(n >= 2);
+    await row("src/util/text.ts").click({ button: "right" });
+    await page.getByRole("menuitem", { name: new RegExp(`^Copy ${n} items`) }).click();
+    await row("docs").click({ button: "right" });
+    await page.getByRole("menuitem", { name: /^Paste/ }).click();
+    await row("docs/math.py").waitFor();
+    assert.equal((await selected()).length, n);
+  });
+  await t("TR10", "drag and drop moves, with Alt copies", async () => {
+    await open("docs");
+    await row("docs/math.py").click();
+    await row("docs/math.py").dragTo(row("lib"));
+    await row("lib/math.py").waitFor({ timeout: 8000 });
+    assert.ok(!(await exists("docs/math.py")));
+    await notice(/Moved “math\.py” to “lib”/);
+    await row("lib/math.py").hover();
+    await page.mouse.down();
+    await page.keyboard.down("Alt");
+    const to = await row("docs").boundingBox();
+    await page.mouse.move(to.x + 30, to.y + 8, { steps: 5 });
+    await page.mouse.move(to.x + 34, to.y + 12);
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await row("docs/math.py").waitFor({ timeout: 8000 });
+    assert.ok(await exists("lib/math.py"), "Alt+drag moved instead of copying");
+  });
+  await t("TR11", "files and folders dropped from the desktop are copied in", async () => {
+    const dir = `${SHOTS}/outside`;
+    mkdirSync(`${dir}/album/inner`, { recursive: true });
+    writeFileSync(`${dir}/from-finder.txt`, "hello\n");
+    writeFileSync(`${dir}/album/inner/song.txt`, "la\n");
+    const cdp = await context.newCDPSession(page);
+    const drop = async (target, files) => {
+      const b = await target.boundingBox();
+      const at = { x: b.x + 40, y: b.y + b.height / 2, data: { items: [], files, dragOperationsMask: 1 } };
+      for (const type of ["dragEnter", "dragOver", "drop"]) await cdp.send("Input.dispatchDragEvent", { type, ...at });
+    };
+    await drop(row("docs"), [`${dir}/from-finder.txt`, `${dir}/album`]);
+    await notice(/Copied 2 items to “docs”/);
+    assert.equal(await f.read("docs/from-finder.txt"), "hello\n");
+    assert.equal(await f.read("docs/album/inner/song.txt"), "la\n");
+    // On a file: next to it.
+    await drop(row("package.json"), [`${dir}/from-finder.txt`]);
+    await row("from-finder.txt").waitFor();
+  });
+  await t("TR12", "files copied in another app can be pasted; a clipboard without files says so", async () => {
+    const paste = (withFile) =>
+      page.evaluate((withFile) => {
+        const data = new DataTransfer();
+        if (withFile) data.items.add(new File(["shot"], "screenshot.txt"));
+        else data.setData("text/plain", "words");
+        document.querySelector("[data-path='lib']").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      }, withFile);
+    await row("lib").focus();
+    await paste(true);
+    await row("lib/screenshot.txt").waitFor();
+    assert.equal(await f.read("lib/screenshot.txt"), "shot");
+    await row("lib").focus();
+    await paste(false);
+    await notice(/no files to paste/);
   });
 });
 
@@ -558,19 +851,15 @@ await suite("edit-blocked", {}, async (page, t) => {
   const u = await page.evaluate(([s, i]) => import("/src/lib/router.ts").then((r) => r.readerUrl("~", s, i, "src/main.ts", "blob")), [f.slug, f.id]);
   await page.goto(`${BASE}${u}`);
   await codeReady(page, 1);
-  await t("E10", "pencil is shown but disabled with a reason", async () => {
-    const pen = page.getByRole("button", { name: /Editing works in Chrome and Edge/ });
-    await pen.waitFor({ timeout: 10000 });
-    assert.equal(await pen.isDisabled(), true);
-    await page.locator(".code-scroller").click({ position: { x: 600, y: 500 } });
-    await page.keyboard.press("ControlOrMeta+e");
+  await t("E10", "a folder that cannot be saved opens in the reader", async () => {
     await page.waitForTimeout(500);
-    assert.equal(await page.locator(".cm-content").count(), 0, "editor opened although blocked");
+    assert.equal(await page.locator(".cm-content").count(), 0, "editor opened although files cannot be saved");
   });
 });
 
 await suite("deps", {}, async (page, t, context) => {
   const f = await makeFolder(page);
+  await readOnlyFolders(page);
   await f.open("package.json");
   await codeReady(page, 4);
   const find = (line, needle) =>
@@ -621,6 +910,7 @@ await suite("deps", {}, async (page, t, context) => {
 
 await suite("switcher", {}, async (page, t) => {
   const f = await makeFolder(page);
+  await readOnlyFolders(page);
   await page.evaluate(() =>
     localStorage.setItem(
       "ci.recents",
@@ -747,6 +1037,7 @@ await suite("github", {}, async (page, t) => {
 
 await suite("ai", { skip: WITH_AI ? undefined : "E2E_AI=0" }, async (page, t) => {
   const f = await makeFolder(page);
+  await readOnlyFolders(page);
   let calls = 0;
   page.on("request", (r) => {
     if (/\/api\/explain/.test(r.url()) && r.method() === "POST") calls++;
@@ -868,6 +1159,7 @@ await suite("phone-reader", { viewport: { width: 390, height: 800 }, touch: true
 
 await suite("settings", {}, async (page, t) => {
   const f = await makeFolder(page);
+  await readOnlyFolders(page);
   await f.open("src/main.ts");
   await codeReady(page, 1);
   await t("X1", "settings: AI switch toggles and persists, cache summary shown", async () => {

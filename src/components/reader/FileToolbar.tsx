@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Code2, Eye, Maximize2, Minimize2, Minus, Pencil, Plus, RefreshCw, Search, WrapText } from "lucide-react";
+import { Check, Code2, Eye, Maximize2, Minimize2, Minus, Pencil, Plus, Printer, RefreshCw, Search, WrapText } from "lucide-react";
+import { printCurrent } from "@/lib/print";
 import { setFocusMode, useFocusMode } from "@/lib/focusMode";
 import { LanguageBadge } from "./LanguageBadge";
 import { CODE_SIZE_MAX, CODE_SIZE_MIN, updateSettings, useSettings } from "@/lib/cache/settings";
@@ -304,6 +305,9 @@ export function FileToolbar({
           <Plus className="size-3" />
         </IconToggle>
         <span aria-hidden className="mx-1 h-4 w-px bg-border" />
+        <IconToggle label={`Print (${modKey("P")})`} onClick={() => printCurrent()}>
+          <Printer className="size-4" strokeWidth={1.75} />
+        </IconToggle>
         <FocusModeToggle />
       </div>
     </div>

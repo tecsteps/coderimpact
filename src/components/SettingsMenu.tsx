@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { LegalLinks } from "./LegalLinks";
-import { Database, Settings2, Trash2 } from "lucide-react";
+import { ChevronDown, Database, Settings2, Trash2 } from "lucide-react";
 import { cacheUsage, clearCache, type CacheUsage } from "@/lib/cache/db";
 import { clearRecents } from "@/lib/cache/recents";
 import { formatBytes } from "@/lib/util/files";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { FAMILIAR_LANGUAGE_OPTIONS, updateSettings, useSettings } from "@/lib/cache/settings";
+import { EXPLAIN_ENGINES, FAMILIAR_LANGUAGE_OPTIONS, updateSettings, useSettings, type ExplainEngine } from "@/lib/cache/settings";
+import { IS_NATIVE } from "@/lib/native";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 
@@ -143,10 +144,79 @@ function AiToggle() {
         </button>
       </div>
       <p className="text-[12px] text-subtle-foreground">
-        {on
-          ? "On: the code you ask about is sent to our backend, OpenRouter and OpenAI. Everything else stays in your browser."
-          : "Off: you are asked before any code is sent. Everything else stays in your browser."}
+        {IS_NATIVE && s.explainEngine !== "online"
+          ? on
+            ? "On: the code you ask about goes to the coding agent chosen below, and from there to its provider."
+            : "Off: you are asked before any code goes to the coding agent chosen below."
+          : on
+            ? "On: the code you ask about is sent to our backend, OpenRouter and OpenAI. Everything else stays in your browser."
+            : "Off: you are asked before any code is sent. Everything else stays in your browser."}
       </p>
+    </section>
+  );
+}
+
+const field = "h-8 w-full rounded-md border border-border bg-surface px-2 text-[13px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-accent/40";
+
+/** Mac app: who writes the explanations, the online free models or a local coding agent. */
+function ExplainEngineSetting() {
+  const s = useSettings();
+  const engine = EXPLAIN_ENGINES.find((e) => e.id === s.explainEngine) ?? EXPLAIN_ENGINES[0];
+  return (
+    <section className="flex flex-col gap-2">
+      <label htmlFor="explain-engine" className="text-[11px] font-semibold uppercase tracking-[0.06em] text-subtle-foreground">
+        Explanations by
+      </label>
+      <div className="relative">
+        <select
+          id="explain-engine"
+          value={engine.id}
+          onChange={(e) => updateSettings({ explainEngine: e.target.value as ExplainEngine })}
+          className={cn(field, "appearance-none pr-7 cursor-pointer")}
+        >
+          {EXPLAIN_ENGINES.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 size-3.5 -translate-y-1/2 text-subtle-foreground" />
+      </div>
+      <p className="text-[12px] text-subtle-foreground">{engine.hint.replaceAll("`", "")}</p>
+      {engine.id === "custom" ? (
+        <div className="flex flex-col gap-1">
+          <label htmlFor="explain-command" className="text-[12px] font-medium text-foreground">
+            Command
+          </label>
+          <input
+            id="explain-command"
+            value={s.explainCommand}
+            onChange={(e) => updateSettings({ explainCommand: e.target.value })}
+            placeholder="opencode run"
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+            className={cn(field, "font-mono text-[12px]")}
+          />
+        </div>
+      ) : null}
+      {engine.id !== "online" && engine.id !== "custom" ? (
+        <div className="flex flex-col gap-1">
+          <label htmlFor="explain-model" className="text-[12px] font-medium text-foreground">
+            Model <span className="font-normal text-subtle-foreground">(optional)</span>
+          </label>
+          <input
+            id="explain-model"
+            value={s.explainModel}
+            onChange={(e) => updateSettings({ explainModel: e.target.value })}
+            placeholder={engine.id === "claude" ? "sonnet" : engine.id === "codex" ? "gpt-5.6-sol" : "gemini-2.5-pro"}
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+            className={cn(field, "font-mono text-[12px]")}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -162,6 +232,11 @@ export function SettingsMenu({ codeOptions }: { codeOptions?: React.ReactNode } 
       <PopoverContent className="w-80">
         <div className="flex flex-col gap-4">
           <AiToggle />
+          {IS_NATIVE ? (
+            <div className="border-t border-border pt-3">
+              <ExplainEngineSetting />
+            </div>
+          ) : null}
           {codeOptions ? <div className="flex flex-col gap-2 border-t border-border pt-3">{codeOptions}</div> : null}
           <div className="border-t border-border pt-3">
             <FamiliarLanguages />

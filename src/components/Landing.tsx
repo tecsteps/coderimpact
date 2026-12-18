@@ -1,4 +1,5 @@
 import { modKey } from "@/lib/util/keys";
+import { IS_NATIVE } from "@/lib/native";
 import { useCallback, useEffect, useState } from "react";
 import { BookMarked, Check, Clock, FolderOpen, HardDrive, PanelLeft, Scale, UserRoundCheck, X } from "lucide-react";
 import { GitHubMark } from "./reader/TopBar";
@@ -176,7 +177,7 @@ function LocalFolderEntry({ dropFirst, dragging, isMobile, picker }: Readonly<{ 
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-[14px] font-semibold text-foreground">{dropCardLabel(picker.busy, dragging)}</p>
-            <p className="text-[12px] text-subtle-foreground">Read in this browser. Nothing is uploaded.</p>
+            <p className="text-[12px] text-subtle-foreground">{IS_NATIVE ? "Read and edited on this Mac. Nothing is uploaded." : "Read in this browser. Nothing is uploaded."}</p>
           </div>
           <Button variant="outline" size="sm" className="shrink-0 bg-surface/80" onClick={picker.open} disabled={picker.busy}>
             Choose folder
@@ -430,7 +431,7 @@ function ForgetButton({ label, onClick }: Readonly<{ label: string; onClick: () 
 const HERO_POINTS = [
   "IntelliSense for 15 languages, like Go, TypeScript and Python",
   "Any line explained by AI, only when you ask",
-  "Privacy first: your code stays in your browser",
+  IS_NATIVE ? "Privacy first: your code stays on your Mac" : "Privacy first: your code stays in your browser",
 ];
 
 /** The start screen headline: what it is, who it is for, what it does. */
@@ -441,7 +442,7 @@ function Hero({ demo }: Readonly<{ demo: string | null }>) {
         <LogoMark className="size-6" /> CoderImpact
       </span>
       <h1 className="flex flex-col items-center gap-1">
-        <span className="text-balance text-[30px] font-bold leading-[1.1] tracking-[-0.03em] text-foreground sm:text-[36px]">Lightweight IDE in your browser</span>
+        <span className="text-balance text-[30px] font-bold leading-[1.1] tracking-[-0.03em] text-foreground sm:text-[36px]">{IS_NATIVE ? "Lightweight IDE for your Mac" : "Lightweight IDE in your browser"}</span>
         <span className="bg-gradient-to-r from-accent to-[#8839ef] bg-clip-text text-[19px] font-medium tracking-[-0.01em] text-transparent sm:text-[22px] dark:to-[#c6a0f6]">
           For humans who want to understand code
         </span>

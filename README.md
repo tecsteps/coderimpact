@@ -20,6 +20,10 @@ Coding agents write most of the code now. CoderImpact is for reading and steerin
 - **Quick edits in local folders:** fix something while you read. Edit a file with completion for class members, rename a class, function or variable across files, save with ⌘S (Chrome and Edge). Made for exploring and understanding code, not a replacement for your full IDE.
 - **Nothing to install, no login:** paste `owner/repo` or a GitHub link, or drop a folder. Installable as an app (PWA).
 
+## Mac app
+
+`npm run build:mac` builds a native Mac app (`dist-mac/CoderImpact.app`): WebKit instead of a browser tab, native file access, and editing with IntelliSense in every opened folder. See [macos/README.md](macos/README.md).
+
 ## Run it locally
 
 Requires Node.js 22 or newer.

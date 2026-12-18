@@ -19,3 +19,5 @@ artifact/public/snapshots/
 
 # Legal pages (imprint, privacy, terms): deployed with the site, kept out of the repository
 legal/
+dist-mac
+macos/.build

@@ -44,6 +44,8 @@ export interface RepositorySource {
   /** Fetches many file contents at once into the blob cache (Git transport). Optional. */
   prefetchBlobs?(repo: ResolvedRepo, entries: TreeEntry[], signal?: AbortSignal): Promise<void>;
   /** Loads a whole folder subtree in one request (large repositories). Optional. */
+  /** Local folders: lists a folder that was just pasted or moved here, like when the project opened. */
+  loadNewFolder?(repo: ResolvedRepo, tree: RepoTree, dirPath: string): Promise<void>;
   loadSubtree?(repo: ResolvedRepo, tree: RepoTree, dirPath: string, signal?: AbortSignal): Promise<void>;
   /** Makes sure every directory on the way to `path` is loaded (lazy trees). */
   ensurePath(repo: ResolvedRepo, tree: RepoTree, path: string, signal?: AbortSignal): Promise<TreeEntry | undefined>;

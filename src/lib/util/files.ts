@@ -96,6 +96,11 @@ export function isImagePath(path: string): boolean {
   return IMAGE_EXT.has(extension(path));
 }
 
+/** PDF documents, shown with the browser's (or the Mac app's) PDF viewer. */
+export function isPdfPath(path: string): boolean {
+  return extension(path) === "pdf";
+}
+
 export function isBinaryPath(path: string): boolean {
   return BINARY_EXT.has(extension(path));
 }

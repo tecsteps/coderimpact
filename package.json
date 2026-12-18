@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build && node scripts/copy-legal.mjs",
+    "build:mac": "node scripts/build-mac.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc -b",
@@ -28,6 +29,8 @@
     "@codemirror/view": "^6.43.13",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
+    "@headless-tree/core": "^1.8.1",
+    "@headless-tree/react": "^1.8.1",
     "@shikijs/langs": "^4.4.3",
     "@shikijs/themes": "^4.4.3",
     "class-variance-authority": "^0.7.1",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LineRange, ParsedRepoUrl } from "@/lib/github/parseGithubUrl";
-import { absoluteUrl, currentHref, HASH_ROUTER, navigate, readerUrl, replaceLines, useBackToClose } from "@/lib/router";
+import { absoluteUrl, currentHref, HASH_ROUTER, navigate, readerUrl, replaceLines, setQueryParam, useBackToClose, useQueryParam } from "@/lib/router";
 import { manifestEcosystem, parseDependencies } from "@/lib/deps";
 import { refNameFor, rememberRefName, useRepository } from "@/lib/sessions";
 import type { RepoSession } from "@/lib/session";
@@ -33,6 +33,9 @@ import { SymbolMenu, type SymbolAction, type SymbolMenuAnchor } from "./SymbolMe
 import { RenameDialog } from "./RenameDialog";
 import { useDependencyMenu } from "./DependencyMenu";
 import { useCanEdit } from "./EditFile";
+import { noteRecentFile, RecentFiles } from "./RecentFiles";
+import { printCurrent } from "@/lib/print";
+import { IS_MAC } from "@/lib/util/keys";
 import type { Annotation, ExplainRequest } from "./types";
 import { BackLink, ReaderBanners, ReaderMain, Toast } from "./ReaderMain";
 import { MobileHeader, MobileSheet, ReaderSidebar, RefsDrawer, type RefsTab, type SheetPanel, type SidebarTab } from "./ReaderPanels";
@@ -169,7 +172,10 @@ function ReaderReady({ session, resolved, parsed }: Readonly<{ session: RepoSess
   /** Which result tab the references panel should show; `n` re-applies the same tab. */
   const [refsTab, setRefsTab] = useState<RefsTab>({ tab: "references", n: 0 });
   const [searchRequest, setSearchRequest] = useState<{ query: string; n: number } | null>(null);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("files");
+  // The sidebar tab is part of the URL (?panel=search); Files is the default.
+  const panel = useQueryParam("panel");
+  const sidebarTab: SidebarTab = panel === "search" || panel === "symbols" ? panel : "files";
+  const setSidebarTab = useCallback((t: SidebarTab) => setQueryParam("panel", t === "files" ? null : t), []);
   const [mobilePanel, setMobilePanel] = useState<SheetPanel | null>(null);
   const closeSheet = useCallback(() => setMobilePanel(null), []);
   useBackToClose(isMobile && mobilePanel !== null, closeSheet);
@@ -256,6 +262,22 @@ function ReaderReady({ session, resolved, parsed }: Readonly<{ session: RepoSess
       return true;
     },
     [session, path, gotoDefinition],
+  );
+
+  /** The editor's ⇧F6 (rename), ⌥F7 (find usages) and ⌃⌥H (callers) on the name at line/col. */
+  const onEditorCommand = useCallback(
+    (cmd: "rename" | "references" | "callers", line: number, col: number, word: string) => {
+      const hit = session.index.occurrenceAt(path, line, col);
+      if (!hit || hit.occ.name !== word) {
+        showToast(`“${word}” is not in the index at this position yet. Save the file (⌘S) and try again.`);
+        return;
+      }
+      const sel = { path, index: hit.index, name: hit.occ.name, line, col: hit.occ.span.col };
+      setSelection(sel);
+      if (cmd === "rename") rename.start(sel);
+      else openRefs(cmd);
+    },
+    [session, path, showToast, rename, openRefs],
   );
 
   const closeMenu = useCallback(() => setMenuAnchor(null), []);
@@ -354,6 +376,63 @@ function ReaderReady({ session, resolved, parsed }: Readonly<{ session: RepoSess
   useDoubleShift(() => {
     if (!isMobile) globalSearch.current?.focus();
   });
+
+  // WebStorm's global keys (default macOS keymap).
+  const [recentOpen, setRecentOpen] = useState(false);
+  useEffect(() => {
+    if (!isDir && path) noteRecentFile(session, path);
+  }, [session, path, isDir]);
+  useEffect(() => {
+    if (isMobile) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+      const k = e.key.toLowerCase();
+      const act = (fn: () => void) => {
+        e.preventDefault();
+        fn();
+      };
+      if (mod && !e.shiftKey && !e.altKey && k === "e") act(() => setRecentOpen(true));
+      // ⌘P prints the open document (not the app page); the browser's own dialog where nothing printable is open.
+      else if (mod && !e.shiftKey && !e.altKey && k === "p") {
+        if (printCurrent()) e.preventDefault();
+      }
+      // ⌘O stays with the app (Open…); ⇧⌘O file, ⌥⌘O symbol.
+      else if (mod && k === "o" && (e.shiftKey || e.altKey)) act(() => globalSearch.current?.focus());
+      else if (mod && e.shiftKey && k === "f") act(() => showTextSearch(window.getSelection()?.toString().trim() ?? ""));
+      else if (mod && !e.shiftKey && e.key === "1") {
+        act(() => {
+          const s = getSettings();
+          if (s.sidebarOpen && sidebarTab === "files") updateSettings({ sidebarOpen: false });
+          else {
+            updateSettings({ sidebarOpen: true });
+            setSidebarTab("files");
+          }
+        });
+      } else if (e.altKey && e.key === "F1") {
+        act(() => {
+          updateSettings({ sidebarOpen: true });
+          setSidebarTab("files");
+        });
+      } else if (mod && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) act(() => (e.key === "ArrowLeft" ? window.history.back() : window.history.forward()));
+    };
+    window.addEventListener("keydown", onKey);
+    // The Mac app's Navigate menu (its keys reach the menu before the page).
+    const w = window as unknown as { coderimpactCommand?: (name: string) => boolean };
+    const command = (name: string) => {
+      if (name === "print") return printCurrent();
+      if (name === "recent-files") setRecentOpen(true);
+      else if (name === "find-in-files") showTextSearch(window.getSelection()?.toString().trim() ?? "");
+      else if (name.startsWith("go-to-")) globalSearch.current?.focus();
+      else return false;
+      return true;
+    };
+    w.coderimpactCommand = command;
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (w.coderimpactCommand === command) delete w.coderimpactCommand;
+    };
+  }, [isMobile, showTextSearch, sidebarTab]);
 
   const onMenuAction = useCallback(
     (a: SymbolAction) => {
@@ -466,6 +545,7 @@ function ReaderReady({ session, resolved, parsed }: Readonly<{ session: RepoSess
         onCopyLink,
         onEscape,
         onKeyCommand,
+        onEditorCommand,
         onDependency: dependencyMenu.onDependency,
       }}
     />
@@ -478,6 +558,7 @@ function ReaderReady({ session, resolved, parsed }: Readonly<{ session: RepoSess
       anchor={menuAnchor}
       isMobile={isMobile}
       canRename={canEdit}
+      keys={canEdit && !isDir && !showRendered ? "editor" : "reader"}
       onOpenChange={(o) => !o && setMenuAnchor(null)}
       onAction={onMenuAction}
     />
@@ -586,6 +667,9 @@ function ReaderReady({ session, resolved, parsed }: Readonly<{ session: RepoSess
         </main>
         {drawerOpen && selection && !focusMode ? (
           <RefsDrawer session={session} selection={selection} refsTab={refsTab} onClose={() => setDrawerOpen(false)} onOpenLocation={openLocation} />
+        ) : null}
+        {recentOpen ? (
+          <RecentFiles session={session} onOpen={(p) => openPath(p, "blob")} onClose={() => setRecentOpen(false)} />
         ) : null}
       </div>
       {symbolMenu}

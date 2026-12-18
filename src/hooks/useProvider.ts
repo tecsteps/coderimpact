@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
-import { getProvider, type ProviderState } from "@/lib/explain/provider";
+import type { ProviderState } from "@/lib/explain/provider";
+import { explanationProvider as p } from "@/lib/explain/engine";
 
 export function useProviderState(): ProviderState {
-  const p = getProvider();
   return useSyncExternalStore(
     (cb) => p.subscribe(cb),
     () => p.state(),

@@ -8,6 +8,8 @@ export interface SelBar {
   top: number;
   left: number;
   text: string;
+  /** The whole first line, where the DOM does not have it (the editor). */
+  lineText?: string;
 }
 
 /**

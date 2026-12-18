@@ -49,6 +49,7 @@ export function SymbolMenu({
   anchor,
   isMobile,
   canRename,
+  keys = "reader",
   onOpenChange,
   onAction,
 }: Readonly<{
@@ -58,6 +59,8 @@ export function SymbolMenu({
   isMobile: boolean;
   /** Local folders that can be saved. */
   canRename?: boolean;
+  /** Which shortcuts to show: the reader's letter keys, or the editor's (WebStorm keymap). */
+  keys?: "reader" | "editor";
   onOpenChange: (open: boolean) => void;
   onAction: (a: SymbolAction) => void;
 }>) {
@@ -84,7 +87,7 @@ export function SymbolMenu({
   const name = selection.name.replace(/^\$/, "");
   const { shortName, qualifier } = splitQualified(name);
   const resolved = resolution.status === "resolved" ? resolution : null;
-  const items = buildItems(session, selection, resolution, isMobile, name, shortName, canRename);
+  const items = buildItems(session, selection, resolution, isMobile, name, shortName, canRename, keys);
 
   if (isMobile) {
     return (
@@ -156,7 +159,13 @@ function usageKeyOf(resolution: Resolution): string | undefined {
   return undefined;
 }
 
-function definitionItem(session: RepoSession, selection: SymbolSelection, resolution: Resolution, isMobile: boolean): Item {
+/** Shortcut hints: the reader's keys, or the editor's (where letters type). */
+const KEYS = {
+  reader: { definition: "F12", usages: "R", explain: "E", rename: "F2" },
+  editor: { definition: "⌘B", usages: "⌥F7", explain: undefined, rename: "⇧F6" },
+} as const;
+
+function definitionItem(session: RepoSession, selection: SymbolSelection, resolution: Resolution, isMobile: boolean, keys: "reader" | "editor"): Item {
   const def = resolution.status === "resolved" ? resolution.defs[0] : undefined;
   const isDef = !!def && def.path === selection.path && def.line === selection.line && def.col === selection.col;
   const loading = resolution.status === "unresolved" && session.progress.phase === "running";
@@ -178,7 +187,7 @@ function definitionItem(session: RepoSession, selection: SymbolSelection, resolu
     label,
     hint,
     title: outside ? `Outside the indexed code: ${reason}` : undefined,
-    shortcut: isMobile || outside ? undefined : "F12",
+    shortcut: isMobile || outside ? undefined : KEYS[keys].definition,
     disabled: isDef || resolution.status === "dynamic" || outside,
     action: { t: "definition", resolution },
   };
@@ -206,30 +215,30 @@ function explainBlockItem(block: Block): Item {
   return { id: "explain-block", icon: <Icon />, label: `Explain ${block.kind} ${block.label}`, action: { t: "explain-block", block } };
 }
 
-function buildItems(session: RepoSession, selection: SymbolSelection, resolution: Resolution, isMobile: boolean, name: string, shortName: string, canRename?: boolean): Item[] {
+function buildItems(session: RepoSession, selection: SymbolSelection, resolution: Resolution, isMobile: boolean, name: string, shortName: string, canRename?: boolean, keys: "reader" | "editor" = "reader"): Item[] {
   const usageKey = usageKeyOf(resolution);
   const refCount = usageKey ? session.index.references(usageKey).refs.length : 0;
   const callable = resolution.status === "resolved" && (resolution.kind === "function" || resolution.kind === "method");
   const items: Item[] = [
-    definitionItem(session, selection, resolution, isMobile),
+    definitionItem(session, selection, resolution, isMobile, keys),
     {
       id: "refs",
       icon: <ListTree />,
       label: "Find usages",
       hint: usageKey ? String(refCount) : undefined,
-      shortcut: isMobile ? undefined : "R",
+      shortcut: isMobile ? undefined : KEYS[keys].usages,
       action: { t: "panel", tab: "references" },
     },
   ];
   if (callable) items.push({ id: "callers", icon: <PhoneIncoming />, label: "Show callers", action: { t: "panel", tab: "callers" } });
   items.push(
     { id: "search", icon: <Search />, label: <>Search for <code className="font-mono">{shortName}</code></>, action: { t: "search", name: shortName } },
-    { id: "explain", icon: <LineSparkIcon />, label: `Explain line ${selection.line}`, shortcut: isMobile ? undefined : "E", action: { t: "explain-line", line: selection.line } },
+    { id: "explain", icon: <LineSparkIcon />, label: `Explain line ${selection.line}`, shortcut: isMobile ? undefined : KEYS[keys].explain, action: { t: "explain-line", line: selection.line } },
   );
   const block = blockOf(session, selection, resolution);
   if (block) items.push(explainBlockItem(block));
   if (canRename && resolution.status === "resolved" && resolution.defs.length > 0) {
-    items.push({ id: "rename", icon: <PenLine />, label: "Rename…", shortcut: isMobile ? undefined : "F2", action: { t: "rename", resolution } });
+    items.push({ id: "rename", icon: <PenLine />, label: "Rename…", shortcut: isMobile ? undefined : KEYS[keys].rename, action: { t: "rename", resolution } });
   }
   items.push({ id: "copy", icon: <ClipboardCopy />, label: "Copy name", action: { t: "copy", name } });
   return items;

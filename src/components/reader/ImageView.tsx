@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ImageOff, Loader2, Maximize2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ImageOff, Loader2, Maximize2, Printer, X, ZoomIn, ZoomOut } from "lucide-react";
+import { printCurrent, printImage, usePrintable } from "@/lib/print";
 import type { RepoSession } from "@/lib/session";
 import { formatBytes } from "@/lib/util/files";
 import { useBackToClose } from "@/lib/router";
@@ -52,6 +53,7 @@ export function ImageView({ session, path }: Readonly<{ session: RepoSession; pa
 
   const name = path.split("/").pop();
   const src = urls?.[attempt];
+  usePrintable(src ? () => printImage(name ?? path, src) : null);
   if (urls && !src) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-[13.5px] text-muted-foreground">
@@ -81,6 +83,9 @@ export function ImageView({ session, path }: Readonly<{ session: RepoSession; pa
             </button>
             <Button variant="outline" size="icon" className="absolute top-3 right-3 bg-surface/90 shadow-pop backdrop-blur" aria-label="Full screen" onClick={() => setFull(true)}>
               <Maximize2 strokeWidth={1.75} />
+            </Button>
+            <Button variant="outline" size="icon" className="absolute top-3 right-14 bg-surface/90 shadow-pop backdrop-blur" aria-label="Print" title="Print" onClick={() => printCurrent()}>
+              <Printer strokeWidth={1.75} />
             </Button>
           </>
         ) : (

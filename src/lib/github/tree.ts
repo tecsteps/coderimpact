@@ -155,6 +155,22 @@ export class RepoTree {
     if (list) this.children.set(dir, list.map((e) => (e.path === entry.path ? entry : e)));
   }
 
+  /** Drops a file or folder and everything below it (deleted, renamed or moved on disk). */
+  removeSubtree(path: string) {
+    const under = (p: string) => p === path || p.startsWith(path + "/");
+    for (const p of [...this.entries.keys()]) if (under(p)) this.entries.delete(p);
+    for (const p of [...this.children.keys()]) if (under(p)) this.children.delete(p);
+    for (const p of [...this.incomplete]) if (under(p)) this.incomplete.delete(p);
+    const dir = parentOf(path);
+    const list = this.children.get(dir);
+    if (list) this.children.set(dir, list.filter((e) => e.path !== path));
+  }
+
+  /** A folder that is known but not listed (node_modules): it is listed when opened. */
+  markUnlisted(dirPath: string) {
+    this.children.delete(dirPath);
+  }
+
   isLoaded(dirPath: string): boolean {
     return this.children.has(dirPath) && !this.incomplete.has(dirPath);
   }

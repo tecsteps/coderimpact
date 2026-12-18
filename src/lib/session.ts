@@ -364,6 +364,32 @@ export class RepoSession {
     this.replaceEntry({ ...entry, sha: next.sha, size: next.size }, text);
   }
 
+  /**
+   * Local folders, after the tree renamed, moved, copied or deleted files:
+   * forgets the old paths (texts and indexes) and lists the touched folders again.
+   */
+  async applyFileChanges(removed: string[], dirs: string[], created: string[] = []): Promise<void> {
+    for (const path of removed) {
+      for (const p of this.index.paths()) if (p === path || p.startsWith(path + "/")) this.index.remove(p);
+      for (const p of [...this.texts.keys()]) {
+        if (p !== path && !p.startsWith(path + "/")) continue;
+        this.textChars -= this.texts.get(p)!.length;
+        this.texts.delete(p);
+        this.textsVersion++;
+      }
+      this.tree.removeSubtree(path);
+    }
+    this.progress.indexed = this.index.fileCount;
+    for (const d of new Set(dirs)) {
+      if (this.tree.isLoaded(d)) await this.source.loadDirectory(this.repo, this.tree, d).catch(() => undefined);
+    }
+    // New folders are listed with everything in them, so their files can be found and indexed.
+    for (const p of created) if (this.tree.get(p)?.type === "tree") await this.source.loadNewFolder?.(this.repo, this.tree, p).catch(() => undefined);
+    this.progress.total = this.files().semantic.length;
+    this.startIndexing();
+    this.emit();
+  }
+
   /** Local folders: lists one folder again, so new and deleted files show up. */
   async refreshDirectory(dir: string): Promise<void> {
     if (!this.source.checkFile || !this.tree.isLoaded(dir)) return;

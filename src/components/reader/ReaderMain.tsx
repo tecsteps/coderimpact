@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, CloudOff, GitBranch, Loader2, Timer, X } from "lucide-react";
 import type { RateLimitState } from "@/lib/github/client";
 import type { BlobResult } from "@/lib/github/source";
@@ -10,10 +9,13 @@ import { ErrorState } from "../ErrorState";
 import { CodeView, type CodeViewProps } from "./CodeView";
 import { FolderView } from "./FolderView";
 import { ImageView } from "./ImageView";
+import { PdfView } from "./PdfView";
+import { isPdfPath } from "@/lib/util/files";
 import { RepoHome } from "./RepoHome";
 import { MarkdownView } from "./MarkdownView";
 import { FileToolbar } from "./FileToolbar";
-import { EditFile, editBlockedReason, hasDraft, useCanEdit, useEditShortcut } from "./EditFile";
+import { printCode, printRendered, usePrintable } from "@/lib/print";
+import { EditFile, useCanEdit } from "./EditFile";
 import type { FileState } from "./useFile";
 import type { BackEntry } from "./readerHooks";
 import type { Annotation } from "./types";
@@ -98,6 +100,7 @@ export type FileContentProps = Readonly<
     dependencies?: Dependency[];
     onDependency: (dep: Dependency, anchor: SymbolMenuAnchor) => void;
     onMarkdownView: (v: "rendered" | "source") => void;
+    onEditorCommand?: (cmd: "rename" | "references" | "callers", line: number, col: number, word: string) => void;
     showToast: (msg: string) => void;
   }
 >;
@@ -105,6 +108,11 @@ export type FileContentProps = Readonly<
 /** The rendered Markdown, or the code with its annotations. */
 function FileBody({ blob, ...p }: FileContentProps & { blob: BlobResult }) {
   const { session, path } = p;
+  // ⌘P: the rendered Markdown as shown, or the code.
+  usePrintable(() => {
+    const article = p.showRendered ? document.querySelector<HTMLElement>("article[data-print-root]") : null;
+    return article ? printRendered(path, article) : printCode(path, blob.text, shikiLanguageFor(path));
+  });
   if (p.showRendered) {
     return <MarkdownView text={blob.text} path={path} repo={session.repo} imageUrls={p.local ? session.imageUrlsFn : undefined} />;
   }
@@ -139,20 +147,35 @@ const badgeLabel = (path: string) => {
   return language === "plain text" ? "Text" : language;
 };
 
-/** An open text file: the toolbar (not on phones), then the file; local files can switch to the editor. */
+/**
+ * An open text file. Local folders that can be saved open in the editor, like
+ * an IDE (Markdown shows its rendered view until Source is chosen); everything
+ * else opens in the reader.
+ */
 function FileContent(props: FileContentProps & { blob: BlobResult }) {
   const { session, path, blob } = props;
   const canEdit = useCanEdit(session, props.local && !props.isMobile);
-  // Unsaved edits reopen in the editor when the file is opened again.
-  const [editing, setEditing] = useState(() => hasDraft(session, path));
-  useEffect(() => {
-    setEditing(hasDraft(session, path));
-  }, [session, path]);
-  const blocked = props.local ? editBlockedReason(canEdit) : undefined;
-  const startEditing = useCallback(() => (blocked ? props.showToast(blocked) : setEditing(true)), [blocked, props.showToast]);
-  useEditShortcut(props.local && !props.isMobile && !editing ? startEditing : null);
-  if (editing && canEdit) {
-    return <EditFile key={path} session={session} path={path} text={blob.text} language={badgeLabel(path)} lang={shikiLanguageFor(path)} onDone={() => setEditing(false)} />;
+  if (canEdit && !(props.markdown && props.showRendered)) {
+    return (
+      <EditFile
+        key={path}
+        session={session}
+        path={path}
+        text={blob.text}
+        language={badgeLabel(path)}
+        lang={shikiLanguageFor(path)}
+        focus={props.focus}
+        onPreview={props.markdown ? () => props.onMarkdownView("rendered") : undefined}
+        onCommand={props.onEditorCommand}
+        reader={{
+          annotations: props.annotations,
+          onExplain: props.onExplain,
+          onAnnotationAction: props.onAnnotationAction,
+          onCopyLink: props.onCopyLink,
+          onSymbol: props.onSymbol,
+        }}
+      />
+    );
   }
   const reloadFile = async () => {
     const changed = await session.refreshFile(path);
@@ -162,8 +185,6 @@ function FileContent(props: FileContentProps & { blob: BlobResult }) {
     <>
       {props.isMobile ? null : (
         <FileToolbar
-          onEdit={props.local ? startEditing : undefined}
-          editBlocked={blocked}
           onReloadFile={props.local ? reloadFile : undefined}
           language={badgeLabel(path)}
           semantic={props.semantic}
@@ -207,7 +228,7 @@ export function ReaderMain({
 }>) {
   if (isDir && !path) return <RepoHome session={session} refLabel={refLabel} isMobile={isMobile} onBrowse={onBrowse} />;
   if (isDir) return <FolderView session={session} path={path} onOpen={onOpenPath} />;
-  if (image) return <ImageView session={session} path={path} />;
+  if (image) return isPdfPath(path) ? <PdfView session={session} path={path} local={file.local} /> : <ImageView session={session} path={path} />;
   if (fileState.status === "error") return <ErrorState error={fileState.error} onRetry={retryFile} githubUrl={githubUrl} />;
   if (fileState.status !== "ready") {
     return (

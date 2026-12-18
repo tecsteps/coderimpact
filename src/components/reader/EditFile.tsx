@@ -1,22 +1,69 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Check, Loader2, Save, TriangleAlert } from "lucide-react";
+import { Check, Eye, Loader2, Printer, Save, TriangleAlert } from "lucide-react";
+import { printCode, printCurrent, usePrintable } from "@/lib/print";
 import type { RepoSession } from "@/lib/session";
 import { AppError } from "@/lib/errors";
-import { browserCanWriteFiles } from "@/lib/local/projects";
 import { modKey } from "@/lib/util/keys";
 import { codeTheme, codeThemeStyle } from "@/lib/highlight/themes";
 import { useSettings } from "@/lib/cache/settings";
+import type { LineRange } from "@/lib/github/parseGithubUrl";
 import { Button } from "../ui/button";
 import { LanguageBadge } from "./LanguageBadge";
 
 const CodeEditor = lazy(() => import("./CodeEditor"));
+type EditorReaderProps = import("./CodeEditor").EditorReaderProps;
 
-/** Unsaved edits per file, kept while navigating around the repository in this tab. */
-const drafts = new Map<string, string>();
+/**
+ * Unsaved edits per file, with the file as it was on disk when editing began.
+ * Kept in localStorage, so they survive closing the app or the tab.
+ */
+type Draft = { text: string; base: string };
+const DRAFTS_KEY = "ci.drafts";
+const drafts = (() => {
+  try {
+    return new Map<string, Draft>(Object.entries(JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, Draft>));
+  } catch {
+    return new Map<string, Draft>();
+  }
+})();
+let draftsTimer = 0;
+function storeDrafts() {
+  window.clearTimeout(draftsTimer);
+  draftsTimer = window.setTimeout(() => {
+    try {
+      localStorage.setItem(DRAFTS_KEY, JSON.stringify(Object.fromEntries(drafts)));
+    } catch {
+      /* full or unavailable */
+    }
+  }, 250);
+}
 const draftKey = (session: RepoSession, path: string) => `${session.key}|${path}`;
 
 export function hasDraft(session: RepoSession, path: string): boolean {
   return drafts.has(draftKey(session, path));
+}
+
+/** A moved or renamed file (or the files of a moved folder) keeps its unsaved edits and its cursor. */
+export function moveDrafts(session: RepoSession, from: string, to: string) {
+  const under = (p: string) => p === from || p.startsWith(from + "/");
+  const prefix = draftKey(session, "");
+  for (const [k, d] of [...drafts]) {
+    const p = k.slice(prefix.length);
+    if (!k.startsWith(prefix) || !under(p)) continue;
+    drafts.delete(k);
+    drafts.set(prefix + to + p.slice(from.length), d);
+  }
+  storeDrafts();
+  try {
+    const cursor = `ci.cursor.${prefix}`;
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith(cursor) || !under(k.slice(cursor.length))) continue;
+      localStorage.setItem(cursor + to + k.slice(cursor.length + from.length), localStorage.getItem(k)!);
+      localStorage.removeItem(k);
+    }
+  } catch {
+    /* unavailable */
+  }
 }
 
 /** Leaving the page with unsaved edits asks first. */
@@ -43,28 +90,6 @@ export function useCanEdit(session: RepoSession, enabled: boolean): boolean {
   return enabled && can;
 }
 
-/** Local folders that cannot be saved here: why, for the disabled pencil's tooltip. */
-export function editBlockedReason(canEdit: boolean): string | undefined {
-  if (canEdit) return undefined;
-  if (!browserCanWriteFiles()) return "Editing works in Chrome and Edge on a computer. This browser can only read the folder.";
-  return "This folder was opened without write access. Open it again with Open a local folder to edit.";
-}
-
-/** Cmd/Ctrl+E: `run` when not typing in a field. */
-export function useEditShortcut(run: (() => void) | null) {
-  useEffect(() => {
-    if (!run) return;
-    const onKey = (e: KeyboardEvent) => {
-      // Handled already: the editor's own Cmd/Ctrl+E closes it, and must not reopen it on the way up.
-      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "e") return;
-      e.preventDefault();
-      run();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [run]);
-}
-
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "conflict" } | { kind: "error"; message: string };
 
 function SaveStatus({ state, dirty }: Readonly<{ state: SaveState; dirty: boolean }>) {
@@ -72,7 +97,7 @@ function SaveStatus({ state, dirty }: Readonly<{ state: SaveState; dirty: boolea
   if (state.kind === "error") return <span className="text-danger">{state.message}</span>;
   if (dirty) return <span>Unsaved changes</span>;
   if (state.kind === "saved") return <span className="inline-flex items-center gap-1 text-accent"><Check className="size-3" /> Saved to disk</span>;
-  return <span>Editing. {modKey("S")} saves to disk, {modKey("E")} goes back to reading</span>;
+  return <span>Select code to explain it, right-click a name for its definition and usages, {modKey("B")} goes to a definition, {modKey("S")} saves</span>;
 }
 
 /**
@@ -86,7 +111,10 @@ export function EditFile({
   text,
   language,
   lang,
-  onDone,
+  focus,
+  onPreview,
+  onCommand,
+  reader,
 }: Readonly<{
   session: RepoSession;
   path: string;
@@ -94,23 +122,52 @@ export function EditFile({
   text: string;
   language: string;
   lang: string;
-  onDone: () => void;
+  /** Line from the URL (#L12): where the cursor starts. */
+  focus?: LineRange;
+  /** Markdown: back to the rendered view. */
+  onPreview?: () => void;
+  /** ⇧F6, ⌥F7, ⌃⌥H: the reader's rename and references on the name at line/col. */
+  onCommand?: (cmd: "rename" | "references" | "callers", line: number, col: number, word: string) => void;
+  /** Explanations, the selection toolbar and the symbol menu, as in the reader. */
+  reader?: EditorReaderProps;
 }>) {
   const settings = useSettings();
   const theme = codeTheme(settings.codeTheme);
   const key = draftKey(session, path);
-  const [initial] = useState(() => drafts.get(key) ?? text);
+  const [draft] = useState(() => drafts.get(key));
+  const [initial] = useState(() => draft?.text ?? text);
   const [current, setCurrent] = useState(initial);
-  const [saved, setSaved] = useState(text);
-  const [state, setState] = useState<SaveState>({ kind: "idle" });
+  const [saved, setSaved] = useState(draft?.base ?? text);
+  // Edits kept from before, on a file that changed on disk since: say so at once.
+  const [state, setState] = useState<SaveState>(() => (draft && draft.base !== text ? { kind: "conflict" } : { kind: "idle" }));
   const dirty = current !== saved;
   useWarnBeforeUnload(dirty);
+  // A new version from disk (saved by another app or a coding agent): streamed into the editor
+  // when there are no unsaved edits; with unsaved edits, the conflict bar offers both versions.
+  const [generation, setGeneration] = useState(0);
+  const [incoming, setIncoming] = useState<{ text: string; n: number } | undefined>();
+  const [base, setBase] = useState(text);
+  useEffect(() => {
+    if (text === base) return;
+    setBase(text);
+    if (text === current) return setSaved(text);
+    if (!dirty) {
+      setSaved(text);
+      setCurrent(text);
+      setIncoming((i) => ({ text, n: (i?.n ?? 0) + 1 }));
+    } else setState({ kind: "conflict" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
+
+  // ⌘P: the text as it is in the editor, unsaved edits included.
+  usePrintable(() => printCode(path, current, lang));
 
   const change = (next: string) => {
     setCurrent(next);
     if (next === saved) drafts.delete(key);
-    else drafts.set(key, next);
-    if (state.kind !== "saving") setState({ kind: "idle" });
+    else drafts.set(key, { text: next, base: saved });
+    storeDrafts();
+    if (state.kind !== "saving" && state.kind !== "conflict") setState({ kind: "idle" });
   };
 
   const save = async (value: string, force = false) => {
@@ -118,6 +175,7 @@ export function EditFile({
     try {
       await session.saveFile(path, value, { force });
       drafts.delete(key);
+      storeDrafts();
       setSaved(value);
       setState({ kind: "saved" });
     } catch (e) {
@@ -126,11 +184,6 @@ export function EditFile({
     }
   };
 
-  const done = () => {
-    if (dirty && !window.confirm("Discard your unsaved changes to this file?")) return;
-    drafts.delete(key);
-    onDone();
-  };
 
   return (
     <>
@@ -139,8 +192,13 @@ export function EditFile({
         <p className="min-w-0 flex-1 truncate text-[12px] text-subtle-foreground">
           <SaveStatus state={state} dirty={dirty} />
         </p>
-        <Button size="sm" variant="ghost" onClick={done}>
-          Done
+        {onPreview ? (
+          <Button size="sm" variant="ghost" onClick={onPreview}>
+            <Eye /> Preview
+          </Button>
+        ) : null}
+        <Button size="sm" variant="ghost" aria-label={`Print (${modKey("P")})`} title={`Print (${modKey("P")})`} onClick={() => printCurrent()}>
+          <Printer />
         </Button>
         <Button size="sm" disabled={!dirty || state.kind === "saving"} onClick={() => save(current)}>
           <Save /> Save
@@ -156,9 +214,17 @@ export function EditFile({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
+            onClick={async () => {
               drafts.delete(key);
-              session.refreshFile(path).finally(onDone);
+              storeDrafts();
+              await session.refreshFile(path).catch(() => false);
+              const theirs = (await session.loadFile(path).catch(() => null))?.text;
+              if (theirs === undefined) return;
+              setBase(theirs);
+              setSaved(theirs);
+              setCurrent(theirs);
+              setState({ kind: "idle" });
+              setGeneration((g) => g + 1);
             }}
           >
             Discard mine, load theirs
@@ -173,7 +239,7 @@ export function EditFile({
             </p>
           }
         >
-          <CodeEditor session={session} path={path} text={current} lang={lang} theme={theme.shiki} wrap={settings.softWrap} onChange={change} onSave={(v) => save(v)} onExit={done} />
+          <CodeEditor key={generation} session={session} path={path} text={current} lang={lang} theme={theme.shiki} wrap={settings.softWrap} focusLine={focus?.start} incoming={incoming} reader={reader} onChange={change} onSave={(v) => save(v)} onCommand={onCommand} />
         </Suspense>
       </div>
     </>

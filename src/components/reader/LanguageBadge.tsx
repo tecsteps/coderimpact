@@ -8,7 +8,7 @@ import {
 import { cn } from "@/lib/utils";
 
 /** Official language marks (Simple Icons, CC0), by the reader's language label. */
-const ICONS: Record<string, SimpleIcon> = {
+export const ICONS: Record<string, SimpleIcon> = {
   TypeScript: siTypescript,
   TSX: siReact,
   JavaScript: siJavascript,
@@ -53,7 +53,7 @@ const ICONS: Record<string, SimpleIcon> = {
 };
 
 /** Brand colors that nearly vanish on the dark background use the text color there. */
-function tooDarkForDarkMode(hex: string): boolean {
+export function tooDarkForDarkMode(hex: string): boolean {
   const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.22;
 }

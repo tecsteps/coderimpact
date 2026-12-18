@@ -2,7 +2,10 @@ import { getKV } from "../cache/db";
 import { sha256Hex } from "../util/hash";
 import type { ExplainContext } from "./context";
 import { buildMessages, PROMPT_VERSION } from "./prompt";
-import { getProvider, type ExplanationProvider } from "./provider";
+import type { ExplanationProvider } from "./provider";
+import { explanationProvider } from "./engine";
+import { usesLocalAgent } from "./localAgent";
+import { getSettings } from "../cache/settings";
 import { parseExplanation, type Explanation } from "./validate";
 
 export interface ExplainResult {
@@ -31,6 +34,8 @@ export async function explanationKey(ctx: ExplainContext): Promise<string> {
       code: ctx.code,
       tpl: ctx.template ?? null,
       fragment: ctx.fragment ?? null,
+      // A local agent's answers are kept apart from the online models' (and per agent and model).
+      ...(usesLocalAgent() ? { agent: `${getSettings().explainEngine}:${getSettings().explainModel}` } : {}),
     }),
   );
 }
@@ -43,7 +48,7 @@ export async function cachedExplanation(ctx: ExplainContext): Promise<ExplainRes
 export async function explain(
   ctx: ExplainContext,
   signal?: AbortSignal,
-  provider: ExplanationProvider = getProvider(),
+  provider: ExplanationProvider = explanationProvider,
 ): Promise<ExplainResult> {
   const cached = await cachedExplanation(ctx);
   if (cached) return cached;

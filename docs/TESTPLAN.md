@@ -42,7 +42,7 @@ Local folders are created in the browser's private file system (OPFS), so no rea
 | F4 | Open a file | Code shown, language badge with logo, breadcrumbs, URL updates |
 | F5 | Open an image | Image viewer |
 | F6 | Open Markdown | Rendered by default, Source toggle shows the text |
-| F7 | Tree filter | Filters by file name |
+| F7 | Tree filter | Shows only top-level folders and files whose name contains the text (no deep search), match marked; (x) clears it |
 | F8 | Collapse / expand all | Works |
 | F9 | Line link | `#L4-L6` selects and scrolls to the lines |
 | F10 | Reload file / folder | Picks up a file changed on disk |
@@ -68,17 +68,31 @@ Local folders are created in the browser's private file system (OPFS), so no rea
 
 | ID | Case | Expected |
 | --- | --- | --- |
-| E1 | Pencil | Enabled with tooltip "Edit this file (Cmd+E)" |
-| E2 | Cmd+E | Opens the editor at once, no consent or other dialog |
+| E1 | Open a local file | It opens in the editor at once, no Edit or Done button |
+| E2 | Cmd+E | Recent Files popup lists the open file, Esc closes it |
 | E3 | Completion | `cart.` lists the members of the class |
 | E4 | Unsaved state | "Unsaved changes" shown after typing |
 | E5 | Cmd+S | Written to disk, "Saved to disk" |
-| E6 | Cmd+E again | Back to reading, the edit is visible |
+| E6 | Open the file again | The saved edit is there |
 | E7 | Shift+arrows in the editor | Selection is visible |
-| E8 | F2 / menu Rename | Dialog lists the places, renames across files, disk updated |
+| E8 | Shift+F6 in the editor | Dialog lists the places, renames across files, disk updated |
 | E9 | External change | Save reports a conflict instead of overwriting |
-| E10 | Read-only browser | Pencil shown but disabled, tooltip gives the reason |
-| E11 | GitHub repository | No pencil, Cmd+E does nothing |
+| E10 | Read-only browser | The file opens in the reader, not the editor |
+| E11 | GitHub repository | Opens in the reader, no editor |
+| E12 | Editor: select with the mouse, right-click a name | Selection toolbar (Explain selection, Copy, Copy link); symbol menu with definition, usages, explain and the editor keys |
+| E13 | Tree menu: New File `foo/bla.txt`, New Folder `a/b` | Name field gets the focus; folders on the way are created; the file opens in the editor, the folder opens in the tree |
+| TR1 | click, then Shift+click marks every row between, with no text marked | As named; `E2E_ONLY=tree` |
+| TR2 | a click opens the file and keeps the keyboard in the tree; Enter goes to the editor, Esc too | As named; `E2E_ONLY=tree` |
+| TR3 | arrow keys like WebStorm: up, down, right, left, Shift, Home, End, Cmd+A | As named; `E2E_ONLY=tree` |
+| TR4 | copy a file, paste into a closed folder: it opens, the copy is marked, the notice says so | As named; `E2E_ONLY=tree` |
+| TR5 | Cmd+Z in the tree takes the paste back | As named; `E2E_ONLY=tree` |
+| TR6 | paste in the same folder makes “copy”, “copy 2”; a folder pasted on itself lands next to it | As named; `E2E_ONLY=tree` |
+| TR7 | a name that exists asks: cancel, skip, keep both, replace | As named; `E2E_ONLY=tree` |
+| TR8 | cut dims the rows, Esc cancels, paste moves several and the open file follows with its edits | As named; `E2E_ONLY=tree` |
+| TR9 | the menu copies and pastes a marked group | As named; `E2E_ONLY=tree` |
+| TR10 | drag and drop moves, with Alt copies | As named; `E2E_ONLY=tree` |
+| TR11 | files and folders dropped from the desktop are copied in | As named; `E2E_ONLY=tree` |
+| TR12 | files copied in another app can be pasted; a clipboard without files says so | As named; `E2E_ONLY=tree` |
 
 ## 6. Dependencies (package.json)
 

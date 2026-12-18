@@ -86,6 +86,15 @@ export class LocalSource implements RepositorySource {
         onProgress(items.length);
       }
     };
+    if (root.walk) {
+      // The Mac app lists the whole folder natively in one call.
+      onProgress?.(0);
+      const r = await root.walk(dir, { lazyNames: [...LAZY_DIRS], hidden: [...HIDDEN], lazyAtTop, max: MAX_ENTRIES + 1 });
+      for (const [path, isDir, size, mtime] of r.items) {
+        items.push(isDir ? { path, mode: "040000", type: "tree", sha: "" } : blobItem(path, prefix + path, size, mtime));
+      }
+      return { items, lazy: r.lazy };
+    }
     const visit = async (rel: string): Promise<void> => {
       if (items.length > MAX_ENTRIES) return;
       const entries = await this.limiter.run(() => root.list(rel ? prefix + rel : dir)).catch(() => []);
@@ -138,6 +147,12 @@ export class LocalSource implements RepositorySource {
     const root = await this.root(repo);
     const { items } = await this.walk(root, dirPath, false);
     tree.addRecursive(dirPath, items, false);
+  }
+
+  async loadNewFolder(repo: ResolvedRepo, tree: RepoTree, dirPath: string): Promise<void> {
+    const { items, lazy } = await this.walk(await this.root(repo), dirPath, true);
+    tree.addRecursive(dirPath, items, false);
+    for (const d of lazy) tree.markUnlisted(`${dirPath}/${d}`);
   }
 
   async ensurePath(repo: ResolvedRepo, tree: RepoTree, path: string): Promise<TreeEntry | undefined> {

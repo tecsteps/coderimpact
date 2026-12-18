@@ -5,8 +5,11 @@ import type { RepoSession } from "@/lib/session";
 import { currentHref, isSheetPop, navigate, readerUrl } from "@/lib/router";
 import { pinnedPath, refNameFor, rememberRefName } from "@/lib/sessions";
 import { addRecent } from "@/lib/cache/recents";
-import { dirname, isImagePath } from "@/lib/util/files";
+import { dirname, isImagePath, isPdfPath } from "@/lib/util/files";
 import type { SymbolSelection } from "./RefsPanel";
+import { IS_NATIVE, nativeCall } from "@/lib/native";
+import { getProject } from "@/lib/local/projects";
+import { setAgentRoot } from "@/lib/explain/localAgent";
 import { splitLines } from "./CodeView";
 import { useFile } from "./useFile";
 import type { SymbolHighlight } from "./types";
@@ -23,7 +26,8 @@ export function useReaderFile(session: RepoSession, parsed: ParsedRepoUrl, resol
   const path = pinned ?? resolved.path;
   const entry = path ? session.tree.get(path) : undefined;
   const isDir = !path || parsed.kind === "tree" || parsed.kind === "repo" || entry?.type === "tree";
-  const image = !isDir && isImagePath(path);
+  // Images and PDFs are previewed, not loaded as text.
+  const image = !isDir && (isImagePath(path) || isPdfPath(path));
   const [fileState, retryFile] = useFile(session, path, !isDir && !image, session.fileVersion(path));
   const text = fileState.status === "ready" ? fileState.blob.text : "";
   const lines = useMemo(() => splitLines(text), [text]);
@@ -70,6 +74,31 @@ export function useRevealCounter(path: string, status: string) {
  * visible, and its folder when the tab regains focus (files saved in an editor show up).
  */
 export function useLocalLiveUpdates(local: boolean, session: RepoSession, path: string, isDir: boolean) {
+  // The Mac app: macOS reports each change (FSEvents) and the open file follows at once.
+  useEffect(() => {
+    if (!local || !IS_NATIVE) return;
+    let root: string | undefined;
+    let alive = true;
+    getProject(session.repo.commitSha).then((p) => {
+      if (!alive || !p?.nativePath) return;
+      root = p.nativePath;
+      setAgentRoot(root);
+      nativeCall("watch", { root }).catch(() => undefined);
+    });
+    let queue: Promise<unknown> = Promise.resolve();
+    const onFs = (ev: Event) => {
+      const d = (ev as CustomEvent<{ root: string; paths: string[]; git: boolean; overflow: boolean }>).detail;
+      if (!root || d.root !== root) return;
+      queue = queue.then(() => applyFsChanges(session, path, isDir, d.paths, d.overflow)).catch(() => undefined);
+    };
+    window.addEventListener("coderimpact-fs", onFs);
+    return () => {
+      alive = false;
+      setAgentRoot("");
+      window.removeEventListener("coderimpact-fs", onFs);
+    };
+  }, [local, session, path, isDir]);
+
   useEffect(() => {
     if (!local) return;
     let busy = false;
@@ -83,7 +112,8 @@ export function useLocalLiveUpdates(local: boolean, session: RepoSession, path: 
         busy = false;
       }
     };
-    const timer = window.setInterval(() => tick(false), 1200);
+    // In the browser this polling is how changes show up; in the Mac app it only backs up the watcher.
+    const timer = window.setInterval(() => tick(false), IS_NATIVE ? 5000 : 1200);
     const onFocus = () => tick(true);
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
@@ -93,6 +123,26 @@ export function useLocalLiveUpdates(local: boolean, session: RepoSession, path: 
       document.removeEventListener("visibilitychange", onFocus);
     };
   }, [local, session, path, isDir]);
+}
+
+/** Applies a batch of changed paths: the open file first, then other known files and the folders that changed. */
+async function applyFsChanges(session: RepoSession, path: string, isDir: boolean, paths: string[], overflow: boolean) {
+  if (overflow) {
+    if (path && !isDir) await session.refreshFile(path);
+    await session.refreshDirectory(isDir ? path : dirname(path));
+    return;
+  }
+  if (path && !isDir && paths.includes(path)) await session.refreshFile(path);
+  const dirs = new Set<string>();
+  let files = 0;
+  for (const p of paths) {
+    const entry = session.tree.get(p);
+    // A new, deleted or renamed entry changes its folder's listing; a changed file gets its new text (and index).
+    if (!entry || entry.type === "tree") dirs.add(dirname(p));
+    else if (p !== path && files++ < 50) await session.refreshFile(p).catch(() => false);
+    if (!entry && session.tree.isLoaded(p)) dirs.add(p);
+  }
+  for (const d of [...dirs].slice(0, 30)) await session.refreshDirectory(d);
 }
 
 /** Live updates, GitHub: when a branch was opened, offer its newer commits. */

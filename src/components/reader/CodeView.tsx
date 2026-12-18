@@ -326,7 +326,23 @@ function handleCodeKey(e: KeyboardEvent, ctx: KeyContext) {
     return;
   }
   if ((e.target as HTMLElement).closest("button, input, textarea, .anno, [role=dialog]")) return;
-  // Letter shortcuts are plain keys: Cmd/Ctrl+E is edit mode, Cmd+F find, and so on.
+  // WebStorm's keys: ⌘B definition, ⌥F7 find usages, ⇧F6 rename.
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
+    e.preventDefault();
+    ctx.onKeyCommand?.("definition");
+    return;
+  }
+  if (e.key === "F7" && e.altKey) {
+    e.preventDefault();
+    ctx.onKeyCommand?.("references");
+    return;
+  }
+  if (e.key === "F6" && e.shiftKey) {
+    e.preventDefault();
+    ctx.onKeyCommand?.("rename");
+    return;
+  }
+  // Other letter shortcuts are plain keys (⌘F find, ⌘E recent files, and so on).
   if (e.key.length === 1 && (e.metaKey || e.ctrlKey || e.altKey)) return;
   const cur = ctx.focus?.end ?? ctx.focus?.start ?? 0;
   switch (e.key) {

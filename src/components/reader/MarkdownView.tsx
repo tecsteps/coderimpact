@@ -173,6 +173,7 @@ export function MarkdownView({
     <div className="min-h-0 flex-1 overflow-y-auto" style={{ ...codeThemeStyle(theme), colorScheme: undefined } as React.CSSProperties}>
       <article
         ref={ref}
+        data-print-root
         className="md-body mx-auto w-full max-w-[860px] px-4 py-6 sm:px-10 sm:py-10"
         // Sanitized above with DOMPurify.
         dangerouslySetInnerHTML={{ __html: html }}

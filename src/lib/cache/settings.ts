@@ -18,7 +18,22 @@ export interface Settings {
   promptTemplates: Partial<Record<"line" | "selection" | "declaration", { system: string; user: string }>>;
   /** The reader agreed that code is sent to the AI chain (backend, OpenRouter, OpenAI). Only "yes" is remembered. */
   aiConsent: boolean;
+  /** Who explains: the online free models, or (Mac app) a local coding agent. */
+  explainEngine: ExplainEngine;
+  /** Optional model for the local agent (for example "sonnet" or "gpt-5.6"). */
+  explainModel: string;
+  /** The custom agent's command: gets the prompt on stdin, answers on stdout. */
+  explainCommand: string;
 }
+
+export type ExplainEngine = "online" | "claude" | "codex" | "gemini" | "custom";
+export const EXPLAIN_ENGINES: { id: ExplainEngine; label: string; hint: string }[] = [
+  { id: "online", label: "Online (free models)", hint: "No setup. Code is sent to the free models through coderimpact.com." },
+  { id: "claude", label: "Claude Code", hint: "Runs `claude -p` in the project folder with read-only tools (Read, Grep, Glob)." },
+  { id: "codex", label: "Codex", hint: "Runs `codex exec` in the project folder in a read-only sandbox." },
+  { id: "gemini", label: "Gemini CLI", hint: "Runs `gemini -p` in the project folder." },
+  { id: "custom", label: "Custom command", hint: "Any command: it gets the prompt on stdin and answers on stdout." },
+];
 
 /** Languages a reader can pick as a reference for explanations. */
 export const FAMILIAR_LANGUAGE_OPTIONS = [
@@ -39,6 +54,9 @@ export const DEFAULT_SETTINGS: Settings = {
   markdownView: "rendered",
   promptTemplates: {},
   aiConsent: false,
+  explainEngine: "online",
+  explainModel: "",
+  explainCommand: "",
 };
 
 const KEY = "ci.settings";
@@ -72,6 +90,9 @@ function sanitize(s: Settings): Settings {
     markdownView: s.markdownView === "source" ? "source" : "rendered",
     promptTemplates: sanitizeTemplates(s.promptTemplates),
     aiConsent: s.aiConsent === true,
+    explainEngine: EXPLAIN_ENGINES.some((e) => e.id === s.explainEngine) ? s.explainEngine : "online",
+    explainModel: typeof s.explainModel === "string" ? s.explainModel.slice(0, 100) : "",
+    explainCommand: typeof s.explainCommand === "string" ? s.explainCommand.slice(0, 1000) : "",
   };
 }
 
@@ -113,6 +134,9 @@ function subscribe(l: Listener) {
     window.removeEventListener("storage", onStorage);
   };
 }
+
+/** Called on every settings change. */
+export const subscribeSettings = subscribe;
 
 export function useSettings(): Settings {
   return useSyncExternalStore(subscribe, getSettings, getSettings);

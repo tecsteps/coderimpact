@@ -79,8 +79,20 @@ export function useRoute(): Route {
   return useSyncExternalStore(subscribe, computeRoute, computeRoute);
 }
 
+/** Query string of the current location (path mode; the hash router has none). */
+function currentSearch(): string {
+  return HASH_ROUTER ? "" : window.location.search;
+}
+
+/** App location including the query, e.g. "/~/app/blob/<id>/main.go?edit#L4". */
+function currentFullHref(): string {
+  const href = currentHref();
+  const i = href.indexOf("#");
+  return i >= 0 ? href.slice(0, i) + currentSearch() + href.slice(i) : href + currentSearch();
+}
+
 function writeUrl(appUrl: string, replace: boolean) {
-  if (appUrl === currentHref()) return;
+  if (appUrl === currentFullHref()) return;
   const url = hrefFor(appUrl);
   const full = HASH_ROUTER ? hashRouterUrl(url) : url;
   // Leaving from an open sheet: the new page takes the sheet's history entry.
@@ -147,8 +159,47 @@ export function useBackToClose(open: boolean, close: () => void) {
   }, [open]);
 }
 
+/**
+ * View parameters that belong to a project, not to one file: the sidebar tab
+ * (?panel=search) and the tree filter (?filter=src). They stay in the URL while
+ * moving around the same project, so reload, back/forward and a restored window
+ * show the same view.
+ */
+const VIEW_PARAMS = ["panel", "filter"];
+
+function projectPrefix(appUrl: string): string {
+  return appUrl.split(/[?#]/)[0].split("/").slice(0, 3).join("/");
+}
+
 export function navigate(url: string, opts: { replace?: boolean } = {}) {
+  if (!url.includes("?") && url !== "/" && projectPrefix(url) === projectPrefix(currentHref())) {
+    const keep = new URLSearchParams();
+    const now = new URLSearchParams(currentSearch());
+    for (const k of VIEW_PARAMS) if (now.get(k)) keep.set(k, now.get(k)!);
+    const q = keep.toString();
+    if (q) {
+      const i = url.indexOf("#");
+      url = i >= 0 ? `${url.slice(0, i)}?${q}${url.slice(i)}` : `${url}?${q}`;
+    }
+  }
   writeUrl(url, !!opts.replace);
+}
+
+/** A view parameter of the current URL (see VIEW_PARAMS). */
+export function useQueryParam(name: string): string | null {
+  return useSyncExternalStore(subscribe, () => new URLSearchParams(currentSearch()).get(name), () => null);
+}
+
+/** Sets or removes a view parameter without a new history entry. */
+export function setQueryParam(name: string, value: string | null) {
+  const q = new URLSearchParams(currentSearch());
+  if (value) q.set(name, value);
+  else q.delete(name);
+  const href = currentHref();
+  const i = href.indexOf("#");
+  const path = i >= 0 ? href.slice(0, i) : href;
+  const qs = q.toString();
+  writeUrl(path + (qs ? `?${qs}` : "") + (i >= 0 ? href.slice(i) : ""), true);
 }
 
 export function encodePath(path: string): string {
@@ -166,8 +217,9 @@ export function replaceLines(lines: LineRange | undefined) {
   const href = currentHref();
   const i = href.indexOf("#");
   const path = i >= 0 ? href.slice(0, i) : href;
-  writeUrl(path + formatLineHash(lines), true);
+  writeUrl(path + currentSearch() + formatLineHash(lines), true);
 }
+
 
 /** Absolute, shareable URL for an app location (path mode only). */
 export function absoluteUrl(path: string): string {

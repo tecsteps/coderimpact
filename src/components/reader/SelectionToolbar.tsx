@@ -16,7 +16,7 @@ function selectionLabel(selBar: SelBar, isMobile: boolean): string {
 function fragmentOf(selBar: SelBar): string | undefined {
   const text = selBar.text.trim();
   if (selBar.start !== selBar.end || !text || text.length > 120) return undefined;
-  const line = document.querySelector(`[data-line="${selBar.start}"] .cc`)?.textContent?.trim() ?? "";
+  const line = (selBar.lineText ?? document.querySelector(`[data-line="${selBar.start}"] .cc`)?.textContent ?? "").trim();
   return text === line ? undefined : text;
 }
 
